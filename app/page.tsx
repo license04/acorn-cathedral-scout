@@ -20,8 +20,8 @@ type HeartRecord = {
   id: string;
   server: string;
   name: string;
-  x: number | string;
-  y: number | string;
+  x?: number;
+  y?: number;
   completedAt: string;
 };
 
@@ -58,17 +58,26 @@ export default function Home() {
     }
   }, [checked, ready]);
 
-  const keyOf = (p: Player) =>
-    `${server}:${p.player_id ?? `${p.name ?? "player"}-${p.x ?? "x"}-${p.y ?? "y"}`}`;
-
-  const completed = useMemo(
-    () => new Set(checked.map(r => r.id)),
-    [checked]
-  );
+  const servers = useMemo(() => {
+    return Array.from(
+      new Set(["102", ...checked.map(r => r.server)])
+    ).sort((a, b) => Number(a) - Number(b));
+  }, [checked]);
 
   const serverRecords = checked.filter(r => r.server === server);
 
+  const completed = useMemo(
+    () => new Set(serverRecords.map(r => r.id)),
+    [serverRecords]
+  );
+
+  function keyOf(p: Player) {
+    return `${server}:${p.player_id ?? `${p.name ?? "player"}-${p.x ?? "x"}-${p.y ?? "y"}`}`;
+  }
+
   async function scan() {
+    if (!server) return;
+
     setLoading(true);
     setError("");
     setRows([]);
@@ -96,7 +105,9 @@ export default function Home() {
 
   function toggle(id: string, p: Player) {
     setChecked(old => {
-      if (old.some(r => r.id === id)) {
+      const exists = old.some(r => r.id === id);
+
+      if (exists) {
         return old.filter(r => r.id !== id);
       }
 
@@ -106,8 +117,8 @@ export default function Home() {
           id,
           server,
           name: p.name ?? "닉네임 미제공",
-          x: p.x ?? "?",
-          y: p.y ?? "?",
+          x: p.x,
+          y: p.y,
           completedAt: new Date().toLocaleString("ko-KR")
         }
       ];
@@ -115,9 +126,10 @@ export default function Home() {
   }
 
   function clearRecords() {
-    if (!window.confirm(`${server} 서버의 하트 기록을 모두 삭제할까요?`)) {
-      return;
-    }
+    if (!window.confirm(
+      `${server} 서버의 하트 기록 ${serverRecords.length}개를 모두 삭제할까요?`
+    )) return;
+
     setChecked(old => old.filter(r => r.server !== server));
   }
 
@@ -131,20 +143,47 @@ export default function Home() {
 
       <section className="panel">
         <label htmlFor="server">서버 번호</label>
+
         <div className="controls">
           <input
             id="server"
+            list="server-list"
             value={server}
             onChange={e => setServer(e.target.value.replace(/\D/g, ""))}
+            placeholder="서버 번호 입력"
           />
+
+          <datalist id="server-list">
+            {servers.map(s => <option key={s} value={s} />)}
+          </datalist>
+
           <button onClick={scan} disabled={loading || !server}>
             {loading ? "조회 중..." : "도토리 유저 찾기"}
           </button>
         </div>
 
         <div className="meta">
+          등록된 서버:
+          {" "}
+          {servers.map(s => (
+            <button
+              key={s}
+              className={server === s ? "done" : "secondary"}
+              onClick={() => {
+                setServer(s);
+                setRows([]);
+                setError("");
+              }}
+            >
+              {s}서버
+            </button>
+          ))}
+        </div>
+
+        <div className="meta">
           기준 스킨: Acorn tree · Skin ID 1014 · 기준 계정: KaNaCoR
         </div>
+
         {lastScan && <div className="meta">최근 조회: {lastScan}</div>}
         {error && <div className="error">{error}</div>}
       </section>
@@ -156,21 +195,12 @@ export default function Home() {
         </div>
         <div>
           <strong>{serverRecords.length}</strong>
-          <span>하트 수집 완료</span>
+          <span>{server}서버 수집 완료</span>
         </div>
       </section>
 
       <section className="results">
-        <div className="playerhead">
-          <h2>검색 결과</h2>
-          <button
-            className="secondary"
-            onClick={clearRecords}
-            disabled={!serverRecords.length}
-          >
-            기록 초기화
-          </button>
-        </div>
+        <h2>{server}서버 검색 결과</h2>
 
         {!rows.length && !loading && (
           <p className="empty">
@@ -178,10 +208,9 @@ export default function Home() {
           </p>
         )}
 
-        {rows.map(p => {
+        {rows.map((p) => {
           const id = keyOf(p);
           const done = completed.has(id);
-          const record = checked.find(r => r.id === id);
 
           return (
             <article className="player" key={id}>
@@ -196,7 +225,6 @@ export default function Home() {
                 <button
                   className={done ? "done" : "secondary"}
                   onClick={() => toggle(id, p)}
-                  disabled={!ready}
                 >
                   {done ? "♥ 수집 완료" : "♡ 수집 체크"}
                 </button>
@@ -204,15 +232,11 @@ export default function Home() {
 
               <div className="stats">
                 <span>좌표 <b>{p.x ?? "?"}, {p.y ?? "?"}</b></span>
-                <span>성당 <b>{p.cathedral_level ?? p.level ?? "미확인"}</b></span>
+                <span>
+                  성당 <b>{p.cathedral_level ?? p.level ?? "미확인"}</b>
+                </span>
                 <span>전투력 <b>{p.power ?? "미확인"}</b></span>
               </div>
-
-              {record && (
-                <div className="meta">
-                  ♥ 수집 완료: {record.completedAt}
-                </div>
-              )}
 
               <button
                 className="copy"
@@ -228,36 +252,47 @@ export default function Home() {
       </section>
 
       <section className="results">
-        <h2>♥ 수집 완료 기록</h2>
+        <h2>{server}서버 하트 수집 기록</h2>
 
-        {!serverRecords.length && (
-          <p className="empty">아직 수집 완료한 유저가 없어요.</p>
+        <div className="meta">
+          총 {serverRecords.length}명 수집 완료
+        </div>
+
+        {serverRecords.length === 0 ? (
+          <p className="empty">이 서버에는 아직 수집 기록이 없어요.</p>
+        ) : (
+          serverRecords.map(r => (
+            <article className="player" key={r.id}>
+              <div className="playerhead">
+                <div>
+                  <strong>♥ {r.name}</strong>
+                  <small>{r.server}서버 · 좌표 {r.x ?? "?"}, {r.y ?? "?"}</small>
+                </div>
+                <button
+                  className="secondary"
+                  onClick={() =>
+                    setChecked(old => old.filter(item => item.id !== r.id))
+                  }
+                >
+                  완료 취소
+                </button>
+              </div>
+              <div className="meta">수집 날짜: {r.completedAt}</div>
+            </article>
+          ))
         )}
 
-        {serverRecords.map(record => (
-          <article className="player" key={record.id}>
-            <div className="playerhead">
-              <div>
-                <strong>{record.name}</strong>
-                <small>{record.server} 서버 · {record.x}, {record.y}</small>
-              </div>
-              <button
-                className="secondary"
-                onClick={() =>
-                  setChecked(old => old.filter(r => r.id !== record.id))
-                }
-              >
-                취소
-              </button>
-            </div>
-            <div className="meta">수집 날짜: {record.completedAt}</div>
-          </article>
-        ))}
+        <button
+          className="secondary"
+          onClick={clearRecords}
+          disabled={serverRecords.length === 0}
+        >
+          {server}서버 기록 전체 초기화
+        </button>
       </section>
 
       <footer>
-        하트 수집 기록은 현재 브라우저에 자동 저장됩니다.
-        실제 API 응답만 표시하며 임의의 유저를 생성하지 않습니다.
+        실제 API 응답만 표시합니다. 하트 기록은 현재 브라우저에 저장됩니다.
       </footer>
     </main>
   );
