@@ -51,11 +51,13 @@ export default function Home() {
     } catch {
       console.error("하트 기록을 불러오지 못했습니다.");
     }
+
     setReady(true);
   }, []);
 
   useEffect(() => {
     if (!ready) return;
+
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(checked));
     } catch {
@@ -80,7 +82,7 @@ export default function Home() {
   const keyOf = (p: Player) =>
     `${server}:${p.player_id ?? `${p.name ?? "player"}-${p.x ?? "x"}-${p.y ?? "y"}`}`;
 
-  const scan = useCallback(async (silent = false) => {
+  const scan = useCallback(async () => {
     if (!server || scanning.current) return;
 
     scanning.current = true;
@@ -101,15 +103,14 @@ export default function Home() {
 
       setRows(data.players ?? []);
 
-      const now = new Date().toLocaleString("ko-KR", {
-        hour12: false
-      });
+      const now = new Date();
 
-      setLastScan(now);
+      setLastScan(
+        now.toLocaleString("ko-KR", { hour12: false })
+      );
+
       setLastUpdated(
-        new Date().toLocaleTimeString("ko-KR", {
-          hour12: false
-        })
+        now.toLocaleTimeString("ko-KR", { hour12: false })
       );
     } catch (e) {
       setError(
@@ -126,11 +127,25 @@ export default function Home() {
   useEffect(() => {
     if (!autoUpdate || !server || !ready) return;
 
-    const timer = window.setInterval(() => {
-      scan(true);
-    }, UPDATE_INTERVAL);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    return () => window.clearInterval(timer);
+    async function updateAndSchedule() {
+      if (cancelled) return;
+
+      await scan();
+
+      if (!cancelled) {
+        timer = setTimeout(updateAndSchedule, UPDATE_INTERVAL);
+      }
+    }
+
+    updateAndSchedule();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [autoUpdate, server, ready, scan]);
 
   function toggle(id: string, p: Player) {
@@ -197,7 +212,10 @@ export default function Home() {
             ))}
           </datalist>
 
-          <button onClick={() => scan()} disabled={loading || !server}>
+          <button
+            onClick={() => scan()}
+            disabled={loading || !server}
+          >
             {loading ? "조회 중..." : "지금 업데이트"}
           </button>
         </div>
@@ -245,7 +263,10 @@ export default function Home() {
           <div className="meta">최근 조회: {lastScan}</div>
         )}
 
-        {loading && <div className="meta">데이터를 업데이트하고 있어요.</div>}
+        {loading && (
+          <div className="meta">데이터를 업데이트하고 있어요.</div>
+        )}
+
         {error && <div className="error">{error}</div>}
       </section>
 
@@ -254,6 +275,7 @@ export default function Home() {
           <strong>{rows.length}</strong>
           <span>검색된 실제 유저</span>
         </div>
+
         <div>
           <strong>{serverRecords.length}</strong>
           <span>{server}서버 수집 완료</span>
@@ -295,9 +317,11 @@ export default function Home() {
                 <span>
                   좌표 <b>{p.x ?? "?"}, {p.y ?? "?"}</b>
                 </span>
+
                 <span>
                   성당 <b>{p.cathedral_level ?? p.level ?? "미확인"}</b>
                 </span>
+
                 <span>
                   전투력 <b>{p.power ?? "미확인"}</b>
                 </span>
@@ -343,7 +367,9 @@ export default function Home() {
                 <button
                   className="secondary"
                   onClick={() =>
-                    setChecked(old => old.filter(item => item.id !== r.id))
+                    setChecked(old =>
+                      old.filter(item => item.id !== r.id)
+                    )
                   }
                 >
                   완료 취소
