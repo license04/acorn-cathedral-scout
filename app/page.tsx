@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Player = {
   name?: string;
@@ -26,6 +26,7 @@ type HeartRecord = {
 };
 
 const STORAGE_KEY = "acorn-heart-records-v1";
+const UPDATE_INTERVAL = 5 * 60 * 1000;
 
 export default function Home() {
   const [server, setServer] = useState("102");
@@ -34,7 +35,11 @@ export default function Home() {
   const [error, setError] = useState("");
   const [checked, setChecked] = useState<HeartRecord[]>([]);
   const [lastScan, setLastScan] = useState("");
+  const [lastUpdated, setLastUpdated] = useState("");
+  const [autoUpdate, setAutoUpdate] = useState(true);
   const [ready, setReady] = useState(false);
+
+  const scanning = useRef(false);
 
   useEffect(() => {
     try {
@@ -58,11 +63,12 @@ export default function Home() {
     }
   }, [checked, ready]);
 
-  const servers = useMemo(() => {
-    return Array.from(
-      new Set(["102", ...checked.map(r => r.server)])
-    ).sort((a, b) => Number(a) - Number(b));
-  }, [checked]);
+  const servers = useMemo(
+    () =>
+      Array.from(new Set(["102", ...checked.map(r => r.server)]))
+        .sort((a, b) => Number(a) - Number(b)),
+    [checked]
+  );
 
   const serverRecords = checked.filter(r => r.server === server);
 
@@ -71,21 +77,22 @@ export default function Home() {
     [serverRecords]
   );
 
-  function keyOf(p: Player) {
-    return `${server}:${p.player_id ?? `${p.name ?? "player"}-${p.x ?? "x"}-${p.y ?? "y"}`}`;
-  }
+  const keyOf = (p: Player) =>
+    `${server}:${p.player_id ?? `${p.name ?? "player"}-${p.x ?? "x"}-${p.y ?? "y"}`}`;
 
-  async function scan() {
-    if (!server) return;
+  const scan = useCallback(async (silent = false) => {
+    if (!server || scanning.current) return;
 
+    scanning.current = true;
     setLoading(true);
     setError("");
-    setRows([]);
 
     try {
       const response = await fetch(
-        `/api/scan?server=${encodeURIComponent(server)}`
+        `/api/scan?server=${encodeURIComponent(server)}`,
+        { cache: "no-store" }
       );
+
       const data = await response.json();
 
       if (!response.ok) {
@@ -93,21 +100,42 @@ export default function Home() {
       }
 
       setRows(data.players ?? []);
-      setLastScan(new Date().toLocaleString("ko-KR"));
+
+      const now = new Date().toLocaleString("ko-KR", {
+        hour12: false
+      });
+
+      setLastScan(now);
+      setLastUpdated(
+        new Date().toLocaleTimeString("ko-KR", {
+          hour12: false
+        })
+      );
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : "알 수 없는 오류가 발생했습니다."
+        e instanceof Error
+          ? e.message
+          : "알 수 없는 오류가 발생했습니다."
       );
     } finally {
+      scanning.current = false;
       setLoading(false);
     }
-  }
+  }, [server]);
+
+  useEffect(() => {
+    if (!autoUpdate || !server || !ready) return;
+
+    const timer = window.setInterval(() => {
+      scan(true);
+    }, UPDATE_INTERVAL);
+
+    return () => window.clearInterval(timer);
+  }, [autoUpdate, server, ready, scan]);
 
   function toggle(id: string, p: Player) {
     setChecked(old => {
-      const exists = old.some(r => r.id === id);
-
-      if (exists) {
+      if (old.some(r => r.id === id)) {
         return old.filter(r => r.id !== id);
       }
 
@@ -119,16 +147,20 @@ export default function Home() {
           name: p.name ?? "닉네임 미제공",
           x: p.x,
           y: p.y,
-          completedAt: new Date().toLocaleString("ko-KR")
+          completedAt: new Date().toLocaleString("ko-KR", {
+            hour12: false
+          })
         }
       ];
     });
   }
 
   function clearRecords() {
-    if (!window.confirm(
-      `${server} 서버의 하트 기록 ${serverRecords.length}개를 모두 삭제할까요?`
-    )) return;
+    if (
+      !window.confirm(
+        `${server} 서버의 하트 기록 ${serverRecords.length}개를 모두 삭제할까요?`
+      )
+    ) return;
 
     setChecked(old => old.filter(r => r.server !== server));
   }
@@ -138,7 +170,9 @@ export default function Home() {
       <header>
         <div className="eyebrow">LAST ASYLUM · SERVER TOOL</div>
         <h1>🌰 도토리 성당 탐색기</h1>
-        <p>도토리 성당 스킨을 착용한 플레이어를 찾아 하트 수집을 관리해요.</p>
+        <p>
+          도토리 성당 스킨을 착용한 플레이어를 찾아 하트 수집을 관리해요.
+        </p>
       </header>
 
       <section className="panel">
@@ -149,16 +183,22 @@ export default function Home() {
             id="server"
             list="server-list"
             value={server}
-            onChange={e => setServer(e.target.value.replace(/\D/g, ""))}
+            onChange={e => {
+              setServer(e.target.value.replace(/\D/g, ""));
+              setRows([]);
+              setLastUpdated("");
+            }}
             placeholder="서버 번호 입력"
           />
 
           <datalist id="server-list">
-            {servers.map(s => <option key={s} value={s} />)}
+            {servers.map(s => (
+              <option key={s} value={s} />
+            ))}
           </datalist>
 
-          <button onClick={scan} disabled={loading || !server}>
-            {loading ? "조회 중..." : "도토리 유저 찾기"}
+          <button onClick={() => scan()} disabled={loading || !server}>
+            {loading ? "조회 중..." : "지금 업데이트"}
           </button>
         </div>
 
@@ -172,7 +212,7 @@ export default function Home() {
               onClick={() => {
                 setServer(s);
                 setRows([]);
-                setError("");
+                setLastUpdated("");
               }}
             >
               {s}서버
@@ -184,7 +224,28 @@ export default function Home() {
           기준 스킨: Acorn tree · Skin ID 1014 · 기준 계정: KaNaCoR
         </div>
 
-        {lastScan && <div className="meta">최근 조회: {lastScan}</div>}
+        <div className="meta">
+          <b>자동 업데이트:</b>
+          {" "}
+          {autoUpdate ? "켜짐 (5분 간격)" : "꺼짐"}
+          {" "}
+          <button
+            className={autoUpdate ? "done" : "secondary"}
+            onClick={() => setAutoUpdate(v => !v)}
+          >
+            {autoUpdate ? "자동 업데이트 끄기" : "자동 업데이트 켜기"}
+          </button>
+        </div>
+
+        <div className="meta">
+          마지막 업데이트: {lastUpdated || "아직 업데이트되지 않음"}
+        </div>
+
+        {lastScan && (
+          <div className="meta">최근 조회: {lastScan}</div>
+        )}
+
+        {loading && <div className="meta">데이터를 업데이트하고 있어요.</div>}
         {error && <div className="error">{error}</div>}
       </section>
 
@@ -208,7 +269,7 @@ export default function Home() {
           </p>
         )}
 
-        {rows.map((p) => {
+        {rows.map(p => {
           const id = keyOf(p);
           const done = completed.has(id);
 
@@ -231,17 +292,23 @@ export default function Home() {
               </div>
 
               <div className="stats">
-                <span>좌표 <b>{p.x ?? "?"}, {p.y ?? "?"}</b></span>
+                <span>
+                  좌표 <b>{p.x ?? "?"}, {p.y ?? "?"}</b>
+                </span>
                 <span>
                   성당 <b>{p.cathedral_level ?? p.level ?? "미확인"}</b>
                 </span>
-                <span>전투력 <b>{p.power ?? "미확인"}</b></span>
+                <span>
+                  전투력 <b>{p.power ?? "미확인"}</b>
+                </span>
               </div>
 
               <button
                 className="copy"
                 onClick={() =>
-                  navigator.clipboard.writeText(`${p.x ?? ""}, ${p.y ?? ""}`)
+                  navigator.clipboard.writeText(
+                    `${p.x ?? ""}, ${p.y ?? ""}`
+                  )
                 }
               >
                 좌표 복사
@@ -259,15 +326,20 @@ export default function Home() {
         </div>
 
         {serverRecords.length === 0 ? (
-          <p className="empty">이 서버에는 아직 수집 기록이 없어요.</p>
+          <p className="empty">
+            이 서버에는 아직 수집 기록이 없어요.
+          </p>
         ) : (
           serverRecords.map(r => (
             <article className="player" key={r.id}>
               <div className="playerhead">
                 <div>
                   <strong>♥ {r.name}</strong>
-                  <small>{r.server}서버 · 좌표 {r.x ?? "?"}, {r.y ?? "?"}</small>
+                  <small>
+                    {r.server}서버 · 좌표 {r.x ?? "?"}, {r.y ?? "?"}
+                  </small>
                 </div>
+
                 <button
                   className="secondary"
                   onClick={() =>
@@ -277,7 +349,10 @@ export default function Home() {
                   완료 취소
                 </button>
               </div>
-              <div className="meta">수집 날짜: {r.completedAt}</div>
+
+              <div className="meta">
+                수집 날짜: {r.completedAt}
+              </div>
             </article>
           ))
         )}
@@ -293,6 +368,7 @@ export default function Home() {
 
       <footer>
         실제 API 응답만 표시합니다. 하트 기록은 현재 브라우저에 저장됩니다.
+        자동 업데이트는 사이트가 열려 있는 동안 작동합니다.
       </footer>
     </main>
   );
