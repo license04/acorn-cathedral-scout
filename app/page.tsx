@@ -331,8 +331,8 @@ export default function Home() {
                 className="copy"
                 onClick={() =>
                   navigator.clipboard.writeText(
-                    `${p.x ?? ""}, ${p.y ?? ""}`
-                  )
+  `${p.x ?? ""}&${p.y ?? ""}&${server}`
+)
                 }
               >
                 좌표 복사
